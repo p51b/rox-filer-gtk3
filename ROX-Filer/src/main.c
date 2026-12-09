@@ -910,27 +910,74 @@ int main(int argc, char **argv)
 
 	option_add_int(&o_dnd_no_hostnames, "dnd_no_hostnames", 1);
 
+	/* Put ourselves into the background (so 'rox' always works the
+	 * same, whether we're already running or not).
+	 * Not for -n, though (helps when debugging).
+	 *
+	 * [20261209200500] Re-exec instead of a bare fork.  By this point
+	 * GTK, GLib, GIO and the glycin image loaders have already spawned
+	 * threads, and a forked child inherits mutexes and allocator locks
+	 * that were held by threads which do not exist in the child.  The
+	 * child then deadlocks before gtk_main() (observed: main thread
+	 * blocked in futex_do_wait, filer window never mapped, orphan
+	 * process left behind) and never answers SOAP RPC, which makes later
+	 * launches print "Existing ROX-Filer process is not responding!".
+	 * Forking and immediately exec'ing ourselves hands the child a clean
+	 * address space; ROX_FILER_DETACHED stops the new image from
+	 * detaching again.
+	 *
+	 * This runs before remote_init() so that the process which finally
+	 * stays around is also the one that publishes the IPC window.
+	 */
+	if (!new_copy && !g_getenv("ROX_FILER_DETACHED"))
+	{
+		pid_t child;
+		gchar **envp;
+		gchar *self;
+		guint n, i, j;
+
+		self = g_file_read_link("/proc/self/exe", NULL);
+		if (!self)
+			self = g_strdup(argv[0]);
+
+		/* Build the child's environment here: only async-signal-safe
+		 * calls are made in the child before execve().  APP_DIR has to
+		 * be put back explicitly - it was unset above so that helper
+		 * processes do not inherit it. */
+		for (n = 0; environ[n]; n++)
+			;
+		envp = g_new(gchar *, n + 3);
+		j = 0;
+		for (i = 0; i < n; i++)
+		{
+			if (g_str_has_prefix(environ[i], "APP_DIR=") ||
+			    g_str_has_prefix(environ[i], "ROX_FILER_DETACHED="))
+				continue;
+			envp[j++] = environ[i];
+		}
+		envp[j++] = g_strdup_printf("APP_DIR=%s", app_dir);
+		envp[j++] = g_strdup("ROX_FILER_DETACHED=1");
+		envp[j] = NULL;
+
+		child = fork();
+		if (child > 0)
+			_exit(0);	/* Parent exits */
+		if (child == 0)
+		{
+			execve(self, argv, envp);
+			/* Re-exec failed: carry on in this process (old
+			 * behaviour, minus the deadlock). */
+			g_warning("Failed to re-exec %s: %s",
+					self, g_strerror(errno));
+		}
+		g_free(self);
+	}
+
 	/* Try to send the request to an already-running copy of the filer */
 	gui_support_init();
 	if (remote_init(rpc, new_copy, disable_rpc)) {
 		xmlFreeDoc(rpc);	/* avoid memleak */
 		return EXIT_SUCCESS;	/* It worked - exit */
-	}
-
-	/* Put ourselves into the background (so 'rox' always works the
-	 * same, whether we're already running or not).
-	 * Not for -n, though (helps when debugging).
-	 */
-	if (!new_copy)
-	{
-		pid_t child;
-
-		child = fork();
-		if (child > 0)
-			_exit(0);	/* Parent exits */
-		/* Otherwise we're the child (or an error occurred - ignore
-		 * it!).
-		 */
 	}
 
 	/* Initialize the rest of the filer... */
