@@ -323,6 +323,22 @@ int main(int argc, char **argv)
 
 	home_dir = g_get_home_dir();
 	home_dir_len = strlen(home_dir);
+	/* --make-thumbnail: internal helper spawned by
+	 * pixmap_background_thumb().  Handled as early as possible - it needs
+	 * no display, no Choices and no RPC, and it must not emit the
+	 * APP_DIR warning below (the parent unsetenv()s APP_DIR). */
+	for (i = 1; i + 4 < argc; i++)
+	{
+		if (strcmp(argv[i], "--make-thumbnail") == 0)
+		{
+			pixmap_make_thumbnail(argv[i + 1],
+					atoi(argv[i + 2]),
+					argv[i + 3],
+					atoi(argv[i + 4]) ? TRUE : FALSE);
+			return EXIT_SUCCESS;
+		}
+	}
+
 	app_dir = g_strdup(getenv("APP_DIR"));
 
 	/* Check for project name override (config isolation).

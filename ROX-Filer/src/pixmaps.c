@@ -137,7 +137,7 @@ static MaskedPixmap *get_bad_image(void);
 static GdkPixbuf *get_thumbnail_for(const char *path, gboolean forcheck);
 static void ordered_update(ChildThumbnail *info);
 static void thumbnail_done(ChildThumbnail *info);
-static void create_thumbnail(const gchar *path, MIME_type *type);
+static void create_thumbnail(const gchar *path, gboolean is_jpeg);
 static GList *thumbs_purge_cache(Option *option, xmlNode *node, gchar *label);
 static gchar *thumbnail_path(const gchar *path);
 static gchar *thumbnail_program(MIME_type *type);
@@ -147,9 +147,10 @@ static void make_dir_thumb(const gchar *path);
 /****************************************************************
  *			EXTERNAL INTERFACE			*
  ****************************************************************/
-static void set_thumb_size()
+/* Map a thumbnail size in pixels to the freedesktop cache subdirectory. */
+static void set_thumb_size_value(int size)
 {
-	switch (thumb_size = o_pixmap_thumb_file_size.int_value) {
+	switch (thumb_size = size) {
 	case 512:
 		thumb_dir = "huge";
 		break;
@@ -166,6 +167,12 @@ static void set_thumb_size()
 		thumb_dir = "fail";
 	}
 }
+
+static void set_thumb_size(void)
+{
+	set_thumb_size_value(o_pixmap_thumb_file_size.int_value);
+}
+
 static void options_changed()
 {
 	if (o_pixmap_thumb_file_size.has_changed)
@@ -532,6 +539,8 @@ void pixmap_background_thumb(const gchar *path, gboolean noorder,
 	ChildThumbnail	*info;
 	MIME_type       *type;
 	gchar		*thumb_prog, *base;
+	gchar		**child_argv = NULL;
+	gchar		*self = NULL;
 
 	gboolean forcheck = TRUE;
 	image = pixmap_try_thumb(path, &forcheck);
@@ -599,6 +608,26 @@ void pixmap_background_thumb(const gchar *path, gboolean noorder,
 
 	resolve_thumb_bg();
 
+	/* [20261209223000] Describe the thumbnail job for a fresh process.
+	 * After gtk_init() this process is multi-threaded (GIO, atspi, the
+	 * glycin loaders), and a forked child inherits locks that were held
+	 * by threads which do not exist in it: it deadlocks in futex_do_wait
+	 * and no thumbnail file is ever written - the parent falls back to
+	 * the generic image icon and leaves a stuck child behind.  The
+	 * external-thumbnailer branch below already execs, so only this
+	 * internal path needs fixing. */
+	self = g_file_read_link("/proc/self/exe", NULL);
+	if (!self)
+		self = g_strdup("/proc/self/exe");
+	child_argv = g_new(gchar *, 7);
+	child_argv[0] = self;
+	child_argv[1] = g_strdup("--make-thumbnail");
+	child_argv[2] = g_strdup(path);
+	child_argv[3] = g_strdup_printf("%d", thumb_size);
+	child_argv[4] = gdk_rgba_to_string(&thumb_bg);
+	child_argv[5] = g_strdup(strcmp(type->subtype, "jpeg") == 0 ? "1" : "0");
+	child_argv[6] = NULL;
+
 	child = fork();
 	if (child == -1)
 	{
@@ -632,10 +661,19 @@ void pixmap_background_thumb(const gchar *path, gboolean noorder,
 			_exit(1);
 		}
 
-		create_thumbnail(path, type);
+		/* Internal maker: re-exec ourselves so the child starts with a
+		 * clean address space (see above). */
+		if (child_argv)
+		{
+			execv(self, child_argv);
+			_exit(1);	/* exec failed: never hang here */
+		}
+
+		create_thumbnail(path, strcmp(type->subtype, "jpeg") == 0);
 		_exit(0);
 	}
 
+	g_strfreev(child_argv);
 	g_free(thumb_prog);
 	info->child = child;
 	info->timeout = g_timeout_add_seconds(14,
@@ -907,15 +945,15 @@ static gchar *thumbnail_program(MIME_type *type)
 /* Load path and create the thumbnail
  * file. Parent will notice when we die.
  */
-static void create_thumbnail(const gchar *path, MIME_type *type)
+static void create_thumbnail(const gchar *path, gboolean is_jpeg)
 {
 	GdkPixbuf *image=NULL;
 
-        if(strcmp(type->subtype, "jpeg")==0)
-            image=extract_tiff_thumbnail(path);
+	if (is_jpeg)
+		image = extract_tiff_thumbnail(path);
 
-	if(!image)
-            image = rox_pixbuf_new_from_file_at_scale(path,
+	if (!image)
+		image = rox_pixbuf_new_from_file_at_scale(path,
 			thumb_size, thumb_size, TRUE, NULL);
 
 	if (image)
@@ -923,6 +961,36 @@ static void create_thumbnail(const gchar *path, MIME_type *type)
 		save_thumbnail(path, image);
 		g_object_unref(image);
 	}
+}
+
+/* Entry point for the helper process started by pixmap_background_thumb()
+ * with --make-thumbnail.  It runs before gtk_init() in a freshly exec'd
+ * process, so it has none of the parent's option/GTK state: everything it
+ * needs arrives on the command line.
+ */
+void pixmap_make_thumbnail(const gchar *path, int size,
+			   const gchar *bg, gboolean is_jpeg)
+{
+	GdkRGBA colour;
+
+	set_thumb_size_value(size);
+	o_jpeg_thumbs.int_value = is_jpeg ? TRUE : FALSE;
+
+	thumb_bg_valid = FALSE;
+	if (bg && gdk_rgba_parse(&colour, bg))
+	{
+		thumb_bg = colour;
+		thumb_bg_valid = TRUE;
+	}
+
+	if (!thumb_bg_valid)
+	{
+		thumb_bg.red = thumb_bg.green =
+			thumb_bg.blue = thumb_bg.alpha = 1.0;
+		thumb_bg_valid = TRUE;
+	}
+
+	create_thumbnail(path, is_jpeg);
 }
 
 char *pixmap_make_thumb_path(const char *path)
