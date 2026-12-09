@@ -115,6 +115,8 @@ static xmlNodePtr rpc_UnsetIcon(GList *args);
 
 void ipc_window_destroy(void);
 static GtkWidget *ipc_window = NULL;
+/* TRUE once we have published our IPC window on the root window. */
+static gboolean primary_registered = FALSE;
 
 /****************************************************************
  *			EXTERNAL INTERFACE			*
@@ -296,6 +298,10 @@ gboolean remote_init(xmlDocPtr rpc, gboolean new_copy, gboolean disable_rpc)
 			GDK_PROP_MODE_REPLACE,
 			(void *) &xwindow, 1);
 
+	/* [20261209200500] The root window now points at our IPC window.
+	 * Remember it so that remote_shutdown() can take it back down. */
+	primary_registered = TRUE;
+
 	return FALSE;
 }
 
@@ -305,6 +311,31 @@ void remote_shutdown(void)
 	{
 		gtk_widget_destroy(ipc_window);
 		g_object_unref(G_OBJECT(ipc_window));
+	}
+
+	/* [20261209200500] The root window never dies, so a stale
+	 * _ROX_FILER_* property outlives us and leaves every later launch
+	 * probing a dead XID.  Only clear it if we were the instance that
+	 * published it (a forwarding instance must not unregister the
+	 * running filer).
+	 */
+	if (primary_registered)
+	{
+		GdkDisplay *display = gdk_display_get_default();
+
+		if (display)
+		{
+			Display *xdisplay = GDK_DISPLAY_XDISPLAY(display);
+			Window root = GDK_ROOT_WINDOW();
+
+			if (filer_atom)
+				XDeleteProperty(xdisplay, root,
+					gdk_x11_atom_to_xatom(filer_atom));
+			if (filer_atom_any)
+				XDeleteProperty(xdisplay, root,
+					gdk_x11_atom_to_xatom(filer_atom_any));
+		}
+		primary_registered = FALSE;
 	}
 }
 
