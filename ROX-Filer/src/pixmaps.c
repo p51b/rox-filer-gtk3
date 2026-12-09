@@ -1598,6 +1598,16 @@ static GdkPixbuf *extract_tiff_thumbnail(const gchar *path)
     int ifd, entries;
     int thumb=0, tlength=0;
     GdkPixbuf *buf=NULL;
+    GError *err;
+
+    /* [20261209224500] Everything below follows offsets read from the
+     * file.  An Exif directory pointing outside the APP1 payload used to
+     * make s2n() walk past the buffer and segfault the thumbnail helper
+     * (reproduced with ~/Pictures/Wallpapers/Sierra.jpg).  All accesses
+     * are bounds-checked now: a malformed file simply yields no embedded
+     * thumbnail and the caller falls back to a full decode. */
+#define EXIF_IN(off, len2) \
+	((off) >= 0 && (len2) >= 0 && (off) <= length - (len2))
 
     in=fopen(path, "rb");
     if(!in) {
@@ -1614,6 +1624,10 @@ static GdkPixbuf *extract_tiff_thumbnail(const gchar *path)
 
     /* Read header */
     length=header[4]*256+header[5];
+    if (length < 8) {
+        fclose(in);
+        return NULL;
+    }
     data=g_new(unsigned char, length);
     n=fread(data, 1, length, in);
     fclose(in);   /* File no longer needed */
@@ -1624,21 +1638,36 @@ static GdkPixbuf *extract_tiff_thumbnail(const gchar *path)
 
     /* Big or little endian (as 'M' or 'I') */
     format=data[0];
+    if (format != 'I' && format != 'M')
+        goto out;
 
     /* Skip over main section */
+    if (!EXIF_IN(4, 4))
+        goto out;
     ifd=s2n(data, 4, 4, format);
+    if (!EXIF_IN(ifd, 2))
+        goto out;
     entries=s2n(data, ifd, 2, format);
+    if (entries <= 0 || !EXIF_IN(ifd+2+12*entries, 4))
+        goto out;
 
     /* Second section contains data on thumbnail */
     ifd=s2n(data, ifd+2+12*entries, 4, format);
+    if (!EXIF_IN(ifd, 2))
+        goto out;
     entries=s2n(data, ifd, 2, format);
 
     /* Loop over the entries */
     for(i=0; i<entries; i++) {
         int entry=ifd+2+12*i;
-        int tag=s2n(data, entry, 2, format);
-        int type=s2n(data, entry+2, 2, format);
-        int offset=entry+8;
+        int tag, type, offset;
+
+        if (!EXIF_IN(entry, 12))
+            break;
+
+        tag=s2n(data, entry, 2, format);
+        type=s2n(data, entry+2, 2, format);
+        offset=entry+8;
 
         if(type==4) {
             int val=(int) s2n(data, offset, 4, format);
@@ -1652,33 +1681,34 @@ static GdkPixbuf *extract_tiff_thumbnail(const gchar *path)
         }
     }
 
-    if(thumb && tlength) {
-        GError *err=NULL;
+    if(thumb > 0 && tlength > 0 && EXIF_IN(thumb, tlength)) {
         GdkPixbufLoader *loader;
 
-        /* Don't read outside the header (some files have incorrect data) */
-        if(thumb+tlength>length)
-            tlength=length-thumb;
-
+        err=NULL;
         loader=gdk_pixbuf_loader_new();
         gdk_pixbuf_loader_write(loader, data+thumb, tlength, &err);
         if(err) {
             g_error_free(err);
-            return NULL;
+            g_object_unref(loader);
+            goto out;
         }
 
         gdk_pixbuf_loader_close(loader, &err);
         if(err) {
             g_error_free(err);
-            return NULL;
+            g_object_unref(loader);
+            goto out;
         }
 
         buf=gdk_pixbuf_loader_get_pixbuf(loader);
-        g_object_ref(buf);      /* Ref the image before we unref the loader */
+        if (buf)
+            g_object_ref(buf);  /* Ref the image before we unref the loader */
         g_object_unref(loader);
     }
 
+out:
     g_free(data);
+#undef EXIF_IN
 
     return buf;
 }
