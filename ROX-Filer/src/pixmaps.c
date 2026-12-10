@@ -619,14 +619,19 @@ void pixmap_background_thumb(const gchar *path, gboolean noorder,
 	self = g_file_read_link("/proc/self/exe", NULL);
 	if (!self)
 		self = g_strdup("/proc/self/exe");
-	child_argv = g_new(gchar *, 7);
+	child_argv = g_new(gchar *, 8);
 	child_argv[0] = self;
 	child_argv[1] = g_strdup("--make-thumbnail");
 	child_argv[2] = g_strdup(path);
 	child_argv[3] = g_strdup_printf("%d", thumb_size);
 	child_argv[4] = gdk_rgba_to_string(&thumb_bg);
+	/* Two different things: whether the *source* is a JPEG (only then can
+	 * we pull the EXIF thumbnail out of it), and whether the saved
+	 * thumbnail should be a JPEG (the jpeg_thumbs option, which also
+	 * picks the extension the parent looks the file up with). */
 	child_argv[5] = g_strdup(strcmp(type->subtype, "jpeg") == 0 ? "1" : "0");
-	child_argv[6] = NULL;
+	child_argv[6] = g_strdup(o_jpeg_thumbs.int_value ? "1" : "0");
+	child_argv[7] = NULL;
 
 	child = fork();
 	if (child == -1)
@@ -969,12 +974,18 @@ static void create_thumbnail(const gchar *path, gboolean is_jpeg)
  * needs arrives on the command line.
  */
 void pixmap_make_thumbnail(const gchar *path, int size,
-			   const gchar *bg, gboolean is_jpeg)
+			   const gchar *bg, gboolean is_jpeg,
+			   gboolean jpeg_out)
 {
 	GdkRGBA colour;
 
 	set_thumb_size_value(size);
-	o_jpeg_thumbs.int_value = is_jpeg ? TRUE : FALSE;
+	/* jpeg_out is the parent's jpeg_thumbs setting: it decides the
+	 * extension of the file we write, and the parent looks the
+	 * thumbnail up with that same setting. is_jpeg only says whether the
+	 * source is a JPEG, so that create_thumbnail() may use its embedded
+	 * EXIF thumbnail. */
+	o_jpeg_thumbs.int_value = jpeg_out ? TRUE : FALSE;
 
 	thumb_bg_valid = FALSE;
 	if (bg && gdk_rgba_parse(&colour, bg))

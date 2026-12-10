@@ -82,7 +82,8 @@ gint pixmap_check_thumb(const gchar *path);
 GdkPixbuf *pixmap_load_thumb(const gchar *path);
 char *pixmap_make_thumb_path(const char *path);
 void pixmap_make_thumbnail(const gchar *path, int size,
-			   const gchar *bg, gboolean is_jpeg);
+			   const gchar *bg, gboolean is_jpeg,
+			   gboolean jpeg_out);
 GdkPixbuf *pixmap_make_lined(GdkPixbuf *src, GdkRGBA *colour);
 MaskedPixmap *pixmap_from_desktop_file(const char *path);
 
