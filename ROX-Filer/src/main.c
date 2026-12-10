@@ -44,6 +44,7 @@
 #endif
 
 #include <gtk/gtk.h>
+#include <glib-unix.h>		/* g_unix_signal_add */
 #include <gdk/gdkx.h>		/* For rox_x_error */
 
 #include "global.h"
@@ -287,6 +288,26 @@ static int rox_x_error(Display *display, XErrorEvent *error)
 	}
 
 	abort();
+}
+
+/* [20261210111500] SIGTERM/SIGINT must end the process through the normal
+ * shutdown path, otherwise remote_shutdown() never runs and the
+ * _ROX_FILER_* properties on the root window keep pointing at an IPC window
+ * that no longer exists; later launches then forward to that dead XID and
+ * exit silently.
+ *
+ * A POSIX signal handler may not call GTK, Xlib or any non-async-signal-safe
+ * function, so the handler does nothing but ask the main loop to quit; this
+ * runs as a GLib source in the main loop, i.e. in normal context.
+ */
+static gboolean on_quit_signal(gpointer data)
+{
+	(void) data;
+
+	if (gtk_main_level() > 0)
+		gtk_main_quit();
+
+	return G_SOURCE_REMOVE;
 }
 
 /* Parses the command-line to work out what the user wants to do.
@@ -1060,6 +1081,13 @@ int main(int argc, char **argv)
 
 	/* Try to find out why we crash with GTK 2.4 */
 	XSetErrorHandler(rox_x_error);
+
+	/* [20261210111500] Clean exit on kill(1) and Ctrl-C.  Only the primary
+	 * process reaches this point: an RPC client has already returned above,
+	 * and the --make-thumbnail helper returned long before gtk_init().
+	 */
+	g_unix_signal_add(SIGTERM, on_quit_signal, NULL);
+	g_unix_signal_add(SIGINT, on_quit_signal, NULL);
 
 	/* Enter the main loop, processing events until all our windows
 	 * are closed.

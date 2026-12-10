@@ -334,6 +334,11 @@ void remote_shutdown(void)
 			if (filer_atom_any)
 				XDeleteProperty(xdisplay, root,
 					gdk_x11_atom_to_xatom(filer_atom_any));
+
+			/* [20261210111500] The process ends with _exit(), which does
+			 * not flush Xlib: make sure the server has the deletions
+			 * before we go away, or the property outlives us again. */
+			XFlush(xdisplay);
 		}
 		primary_registered = FALSE;
 	}
