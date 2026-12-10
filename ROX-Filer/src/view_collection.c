@@ -53,6 +53,14 @@
 
 #define MIN_ITEM_WIDTH 64
 
+/* Gutter added to every icon cell (width and height). The huge style gets a
+ * wide gutter: with 340 px thumbnails the old 2 px left them visually glued
+ * together, whereas small/large icons would look sparse with the same value.
+ * Cell width is huge_size + HUGE_ICON_GAP, so tune the pair together:
+ * 7 * (336 + 24) = 2520 px keeps 7 columns on a 2560 px screen even while a
+ * vertical scrollbar is shown (measured). */
+#define HUGE_ICON_GAP 24
+
 static gpointer parent_class = NULL;
 
 struct _ViewCollectionClass {
@@ -1391,7 +1399,7 @@ static gfloat calc_size(FilerWindow *fw, CollectionItem *colitem,
 	gboolean max_h = FALSE;
 	gboolean max_w = FALSE;
 
-	 int MARGIN = 2;
+	int MARGIN = style == HUGE_ICONS ? HUGE_ICON_GAP : 2;
 
 	int nw = view->name_width;
 
