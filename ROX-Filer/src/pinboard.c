@@ -1526,8 +1526,11 @@ static void forward_to_root(GdkEventButton *event)
 		ButtonPressMask | ButtonReleaseMask, (XEvent *) &xev);
 }
 
+/* Middle button is always forwarded to the window manager.  With
+ * pinboard_forward_buttons_13 enabled only button 3 is forwarded, so that
+ * left-click deselect and left-drag marquee keep working on the backdrop. */
 #define FORWARDED_BUTTON(pi, b) ((b) == 2 || \
-	(((b) == 3 || (b) == 1) && o_forward_buttons_13.int_value && !pi))
+	((b) == 3 && o_forward_buttons_13.int_value && !pi))
 
 /* pi is NULL if this is a root event */
 static gboolean button_release_event(GtkWidget *widget,
