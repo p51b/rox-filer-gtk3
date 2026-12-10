@@ -850,7 +850,10 @@ void display_change_size(FilerWindow *filer_window, gboolean bigger)
 					new = HUGE_ICONS;
 				}
 				else
-					return;
+					/* Already at the largest style. Wrap around to the
+					 * smallest instead of returning silently, so the Size
+					 * button always produces a visible change. */
+					new = SMALL_ICONS;
 				break;
 			default:
 				if (bigger)
