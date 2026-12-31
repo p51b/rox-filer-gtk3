@@ -1746,18 +1746,6 @@ static int mover(const char *src, const char *dest)
 
 	GFile *srcf  = g_file_new_for_path(src);
 	GFile *destf = g_file_new_for_path(dest);
-	err = dir ?
-		!g_file_copy_attributes(srcf, destf,
-				G_FILE_COPY_ALL_METADATA, NULL, &gerr)
-		:
-		!g_file_copy(srcf, destf,
-				G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA,
-				NULL,
-				fprogcb, NULL,
-				&gerr)
-		;
-
-	if (err) goto out;
 	if (dir)
 	{
 		GDir *gd = g_dir_open(src, 0, NULL);
@@ -1786,8 +1774,41 @@ static int mover(const char *src, const char *dest)
 		rprog(lidx, ln);
 
 		g_dir_close(gd);
-	}
 
+		/* Directory metadata is copied after the children have been moved:
+		 * doing it beforehand would let the creation of the children
+		 * overwrite the mtime just set, and would apply a read-only mode
+		 * before the children could be written into the directory.
+		 * g_file_copy_attributes() reports G_IO_ERROR_NOT_SUPPORTED for
+		 * standard::size, which cannot be set on a directory; every settable
+		 * attribute has been applied by then, so that is not a failure. */
+		if (!err)
+		{
+			if (!g_file_copy_attributes(srcf, destf,
+					G_FILE_COPY_ALL_METADATA, NULL, &gerr) &&
+					!g_error_matches(gerr, G_IO_ERROR,
+						G_IO_ERROR_NOT_SUPPORTED))
+				err = 1;
+			else
+				g_clear_error(&gerr);
+
+			/* Moving the children out changed the source directory's
+			 * timestamps, so the copied mtime is no longer the original
+			 * one; restore the values recorded before the recursion. */
+			struct utimbuf utb;
+			utb.actime = info.st_atime;
+			utb.modtime = info.st_mtime;
+			utime(dest, &utb);
+		}
+	}
+	else if (!g_file_copy(srcf, destf,
+			G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA,
+			NULL,
+			fprogcb, NULL,
+			&gerr))
+		err = 1;
+
+	if (err) goto out;
 	if (!err)
 		err = !g_file_delete(srcf, NULL, &gerr);
 
